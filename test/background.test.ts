@@ -16,6 +16,7 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
+import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { Things } from "@earendil-works/pi-roam/v1/server";
 import {
 	builtInPlugin,
@@ -29,7 +30,8 @@ import {
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
 import { CodingToolsKind } from "@earendil-works/pi-roam/v1/tools";
-import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
+import { fauxAssistantMessage, fauxText, fauxToolCall, ROOT_CONVERSATION_ID } from "@earendil-works/pi-roam/v1/worker";
+import { Foreground } from "../own.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
@@ -136,6 +138,20 @@ async function holds(file: string, text: string): Promise<void> {
 }
 
 const reports = () => heard.filter((text) => text.includes("Background command")).length;
+
+/** Moves the agent's command to the background on its worker, once `file` is there (the command runs then). */
+async function move(file: string): Promise<readonly string[]> {
+	while (!(await readdir(folder)).includes(file)) await sleep(10);
+	return h.host.root(async (ctx) => {
+		const conversation = conversationKey(ROOT_CONVERSATION_ID);
+		const foreground = await ctx.get(Foreground, { session: h.session, conversation });
+		const send = withTicks(foreground, "send")!;
+		const commands = await until(send.commands, (now) => now.length > 0, within("the command", ctx));
+		await send.moveAll({}, ctx);
+		await until(send.commands, (now) => now.length === 0, within("the command moved", ctx));
+		return commands;
+	}, context);
+}
 
 it("answers at once, and wakes the idle agent when the command ends", async () => {
 	script(
@@ -276,4 +292,84 @@ it("starts one from a script too", async () => {
 	await h.ask("Go.", context);
 	assert.match(h.results()[0]!.text, /Running in the background/);
 	assert.match(await report(), /exit code 0[\s\S]*scripted/);
+});
+
+it("moves a running command to the background, the same process going on", async () => {
+	const command = `echo $$ > ${folder}/pid; echo before; sleep 3; echo after; echo $$ > ${folder}/end; exit 5`;
+	script(bash({ command }), "Moved, then.", "I saw it end.");
+	const before = Date.now();
+	const asked = h.ask("Go.", context);
+	assert.deepEqual(await move("pid"), [command]);
+	assert.equal((await asked).status, "done");
+	assert.ok(Date.now() - before < 2_800, "the run waited for the command");
+	const [result] = h.results();
+	assert.equal(result!.isError, false, result!.text);
+	assert.match(result!.text, /The user moved this command to the background[\s\S]*so far:\nbefore/);
+	const log = /Output: (\S+)/.exec(result!.text)![1]!;
+	await holds(log, "before\n");
+	const text = await report();
+	assert.match(text, /ended with exit code 5/);
+	assert.match(text, /before\nafter/);
+	assert.equal(await readFile(log, "utf8"), "before\nafter\n");
+	assert.equal(await readFile(join(folder, "pid"), "utf8"), await readFile(join(folder, "end"), "utf8"));
+	assert.equal(reports(), 1);
+	assert.deepEqual(h.errors, []);
+});
+
+it("keeps all a moved command prints, in order", async () => {
+	const command = `touch ${folder}/on; sleep 1; for i in $(seq 1 20000); do echo line $i; done`;
+	script(bash({ command }), "Moved.", "Ended.");
+	const asked = h.ask("Go.", context);
+	await move("on");
+	await asked;
+	const log = /Output: (\S+)/.exec(h.results()[0]!.text)![1]!;
+	assert.match(await report(), /exit code 0/);
+	const lines = Array.from({ length: 20_000 }, (_, i) => `line ${i + 1}\n`).join("");
+	assert.equal((await readFile(log, "utf8")) === lines, true, "the log is not whole");
+});
+
+it("stops a moved command by its id, killing it", async () => {
+	script(bash({ command: `touch ${folder}/on; sleep 2; touch ${folder}/marker` }), "Moved.");
+	const asked = h.ask("Go.", context);
+	await move("on");
+	await asked;
+	const id = Number(/task (\d+)/.exec(h.results()[0]!.text)![1]);
+	script(fauxToolCall("task_stop", { task_id: id }), "Stopped.", "Unexpected.");
+	await h.ask("Stop it.", context);
+	assert.match(h.results().at(-1)!.text, /Stopped background command/);
+	await sleep(2_500);
+	assert.equal((await readdir(folder)).includes("marker"), false);
+	assert.equal(reports(), 0);
+});
+
+it("keeps a moved command's timeout", async () => {
+	script(bash({ command: `touch ${folder}/on; sleep 30`, timeout: 2 }), "Moved.", "Late.");
+	const asked = h.ask("Go.", context);
+	await move("on");
+	await asked;
+	assert.match(await report(), /timeout of 2 seconds/);
+});
+
+it("reports a moved command a restart cut off as unknown, and kills it", async () => {
+	script(bash({ command: `touch ${folder}/on; sleep 2; touch ${folder}/marker` }), "Moved.", "Cut.");
+	const asked = h.ask("Go.", context);
+	await move("on");
+	await asked;
+	await h.restart(context);
+	await h.harness(context);
+	assert.match(await report(), /its result is unknown/);
+	await sleep(2_500);
+	assert.equal((await readdir(folder)).includes("marker"), false);
+	assert.equal(reports(), 1);
+});
+
+it("kills an ordinary command when the person stops the run", async () => {
+	script(bash({ command: `touch ${folder}/on; sleep 2; touch ${folder}/marker` }), "Unexpected.");
+	const asked = h.ask("Go.", context);
+	while (!(await readdir(folder)).includes("on")) await sleep(10);
+	const { durable } = await h.harness(context);
+	await (await durable.root(context)).abort(context);
+	assert.notEqual((await asked).status, "done");
+	await sleep(2_500);
+	assert.equal((await readdir(folder)).includes("marker"), false);
 });
