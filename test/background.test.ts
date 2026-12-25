@@ -1,7 +1,7 @@
 // End to end: a real Pi Roam server, a session's worker with this plugin and the built-in coding tools, and a scripted
 // model.
 import assert from "node:assert/strict";
-import { appendFile, cp, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { appendFile, cp, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
@@ -13,6 +13,7 @@ import {
 	ThingsList,
 	until,
 	type WorkspaceId,
+	withCancel,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
@@ -451,3 +452,47 @@ it("lists moved, timed out and cut off commands as such", async () => {
 	await h.harness(context);
 	await pane((at) => at.until((tasks) => tasks[0]?.end?.how === "timeout" && tasks[1]?.end?.how === "unknown"));
 });
+
+/** Watches the agent's command as an open page does while `use` runs, then leaves as a closed page does. */
+async function watching(use: () => Promise<void>): Promise<void> {
+	const page = withCancel(context);
+	const seen = Promise.withResolvers<void>();
+	const left = h.host
+		.root(async (ctx) => {
+			const conversation = conversationKey(ROOT_CONVERSATION_ID);
+			const foreground = withTicks(await ctx.get(Foreground, { session: h.session, conversation }), "read")!;
+			await until(foreground.commands, (now) => now.length > 0, within("the command", ctx));
+			seen.resolve();
+			await until(foreground.commands, () => false, ctx);
+		}, page.context)
+		.catch((error: unknown) => seen.reject(error));
+	await seen.promise;
+	await use();
+	page.cancel();
+	await left;
+}
+
+for (const [how, change] of [
+	["applied anew", async () => appendFile(join(plugin, "worker.ts"), "\n// An edit.\n")],
+	[
+		"removed",
+		async () =>
+			writeFile(
+				join(plugin, "worker.ts"),
+				'import { defineFacet } from "@earendil-works/pi-roam/v1";\nexport default defineFacet(() => {});\n',
+			),
+	],
+] as const)
+	it(`lets a command a page watches finish as itself while the plugin is ${how}`, async () => {
+		script(bash({ command: "sleep 4; echo finished" }), "Done.");
+		const asked = h.ask("Go.", context);
+		await watching(async () => {
+			await change();
+			await t.apply(context);
+			await h.reload(context);
+		});
+		assert.equal((await asked).status, "done");
+		const [result] = h.results();
+		assert.equal(result!.isError, false, result!.text);
+		assert.match(result!.text, /finished/);
+	});

@@ -1,7 +1,7 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "drewinglis.background",
-	"version": "0.3.0",
+	"version": "0.3.1",
 	"title": "Background commands",
 	"description": "Adds run_in_background to the agents' bash tool: the command keeps running while the agent does other work, and its end wakes the agent. A pane beside the conversation lists them.",
 	"icon": "terminal",
