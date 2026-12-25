@@ -1,0 +1,56 @@
+# Background commands
+
+A Pi Roam plugin (`drewinglis.background`) that gives the agents' `bash` tool a `run_in_background` parameter, as in
+Claude Code. The call answers at once, you and the agent go on working in the session, and a message wakes the agent
+when the command ends.
+
+## For agents
+
+- `bash({ command, timeout?, run_in_background: true })` answers a task id and a log file, which can be read while the
+  command runs. There is no timeout unless one is given.
+- When the command ends, a message brings its exit code and the last 4 KB of its output. It starts a run when the agent is
+  idle, and joins the one under way at its next step when not.
+- `task_stop({ task_id })` stops one. No message follows.
+
+A person's Stop ends the agent's run, not its background commands.
+
+## Install
+
+```sh
+pi-roam plugin install /path/to/pi-roam-background
+```
+
+Turn it off on the Plugins page, and Pi Roam's own `bash` is offered again.
+
+## Limits
+
+- **A restart loses a command's result.** The agent is told it is unknown, and the command is not run again. It may have
+  finished, or in a hard crash still be running. Applying plugin changes does not interrupt commands.
+- **Logs stay** in the machine's temporary folder (`pi-background-*`) until the system cleans it.
+- **The coding tools' output limits** (`maxLines`, `maxBytes`) don't apply to this `bash`, which keeps the defaults. Their
+  `bash` switch does: switched off, `bash` is still listed, but its calls are refused.
+- **A line in the server's log** at each worker's start says the coding tools were `installed without tools other
+  extensions own: bash`. That is this plugin taking its place.
+
+## How it works
+
+A session's harness gives a tool name to the first extension that brings it. This plugin's is always installed, before
+the coding tools', so its `bash` is the one offered. Without `run_in_background` it runs Pi Roam's own tool. A background
+command is a Durable task of the conversation, and its report is written in the commit that ends the task.
+
+## Develop
+
+```sh
+npm install --ignore-scripts
+npm run format
+npm run check
+npm test
+```
+
+`npm test` starts a real Pi Roam server with a scripted model.
+
+On NixOS, npm's Biome binary doesn't run: set `BIOME_BINARY` to one from nixpkgs or Biome's static `musl` build.
+
+## License
+
+[MIT](LICENSE)

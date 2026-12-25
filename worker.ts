@@ -1,0 +1,114 @@
+// A session's worker: `bash` with `run_in_background`, and `task_stop`.
+// Always-installed extensions come before the kinds', and the first extension with a tool name keeps it, so this `bash`
+// is offered instead of the coding tools'. Without the plugin theirs is offered again. A call without
+// `run_in_background` runs Durable's own tool.
+
+import {
+	bool,
+	contribute,
+	defineFacet,
+	described,
+	forbidden,
+	int,
+	num,
+	obj,
+	opt,
+	str,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
+import { CodingToolsKind } from "@earendil-works/pi-roam/v1/tools";
+import { createCodingTools, defineExtension, type TaskId } from "@earendil-works/pi-roam/v1/worker";
+import {
+	defineTool,
+	HarnessPlugins,
+	type HeldThing,
+	HeldThings,
+	SessionHarness,
+} from "@earendil-works/pi-roam/v1/worker/harness";
+import { Job, type JobInput, makeLog } from "./job.ts";
+import { backgroundPlugin } from "./plugin.ts";
+
+const builtIn = createCodingTools().tools!.find((tool) => tool.name === "bash")!;
+
+export default defineFacet((host) => {
+	contribute(host, backgroundPlugin.id("tools"), (self) => {
+		const held = self.registry(HeldThings);
+		const harness = self.registry(SessionHarness);
+
+		/** Refuses a call where the coding tools in effect don't give the agents `bash`. */
+		const checkGiven = () => {
+			const nearest = held.value?.things.get(CodingToolsKind.name)?.at(-1) as
+				| HeldThing<typeof CodingToolsKind>
+				| undefined;
+			const use = nearest === undefined ? undefined : withTicks(nearest.ref, "use");
+			if (use === undefined) throw forbidden("background: bash is not given here");
+			if (use.disabled.value.includes("bash")) throw forbidden("background: bash is switched off here");
+		};
+
+		const bash = defineTool({
+			name: "bash",
+			direct: true,
+			description:
+				`${builtIn.description} Set run_in_background to true for a command that takes more than a minute or two: ` +
+				"the call answers at once with a task id and a log file, and a message with the exit code and the end of " +
+				"the output reaches you when the command ends, also after your turn. Then go on with other work or end " +
+				"your turn: never sleep or poll for it.",
+			parameters: obj(
+				{
+					command: described(str(), "Bash command to execute"),
+					timeout: opt(described(num(), "Timeout in seconds (optional, no default timeout)")),
+					run_in_background: opt(described(bool(), "Run it in the background; you are told when it ends")),
+				},
+				{ open: true },
+			),
+			structuredOutputSchema: builtIn.structuredOutputSchema!,
+			outputLimits: builtIn.outputLimits!,
+			execute: async ({ command, timeout, run_in_background }, api, context) => {
+				checkGiven();
+				const limit = timeout === undefined ? {} : { timeout };
+				// Cast: the coding tools are typed as one union, whose arguments no single call satisfies.
+				if (run_in_background !== true) return builtIn.execute({ command, ...limit } as never, api, context);
+				if (timeout !== undefined && !(Number.isFinite(timeout) && timeout > 0))
+					throw new Error("Invalid timeout: must be a finite number of seconds");
+				if (api.env === undefined) throw new Error("bash needs a folder to work in");
+				const log = await makeLog(api.env, context);
+				const input: JobInput = { command, cwd: api.env.cwd, log, ...limit };
+				const id = await api.commit(
+					(tx) =>
+						tx.createTask(Job, input, {
+							ownership: { kind: "conversation" },
+							conversationId: api.conversationId,
+							background: true,
+						}),
+					context,
+				);
+				const text = `Running in the background as task ${id}. Output: ${log}\nYou will be told when it ends.`;
+				return {
+					output: [{ type: "text", text }],
+					structuredOutput: { output: text, truncated: false, fullOutputPath: log, exitCode: 0 },
+				};
+			},
+		});
+
+		const stop = defineTool({
+			name: "task_stop",
+			direct: true,
+			description: "Stops a command started by bash with run_in_background.",
+			parameters: obj({ task_id: described(int(), "The task id the bash call answered") }),
+			execute: async ({ task_id }, api, context) => {
+				const id = task_id as unknown as TaskId;
+				const task = await api.getTask(id, context);
+				if (task === undefined || task.kind !== Job.definition.name || task.conversationId !== api.conversationId)
+					throw new Error(`You have no background command ${task_id}`);
+				const marked = (await harness.value!.durable.abortTask(id, context)) === "marked";
+				if (marked) await api.waitForTask(id, context);
+				const text = marked ? `Stopped background command ${task_id}.` : `Command ${task_id} had already ended.`;
+				return { output: [{ type: "text", text }] };
+			},
+		});
+
+		self.contribute(HarnessPlugins, [
+			defineExtension({ name: backgroundPlugin.id("tools"), tools: [bash, stop], tasks: [Job] }),
+		]);
+	});
+});
