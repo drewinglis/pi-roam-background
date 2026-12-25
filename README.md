@@ -20,6 +20,9 @@ A person's Stop ends the agent's run, not its background commands.
 pi-roam plugin install /path/to/pi-roam-background
 ```
 
+Sessions running at that moment keep the built-in `bash`, which ignores `run_in_background` and waits for the command,
+until their worker next starts: after a few idle minutes, or a restart of Pi. New sessions have it at once.
+
 Turn it off on the Plugins page, and Pi Roam's own `bash` is offered again.
 
 ## Limits
