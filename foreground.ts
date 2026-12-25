@@ -1,7 +1,7 @@
 // The commands the agents of a session wait for now, on its worker: `Calls` keeps them for the bash tool, `Foreground`
 // shows a page those of one conversation.
 
-import { arr, type FacetHost, obj, type PiRoamPrincipal, str } from "@earendil-works/pi-roam/v1";
+import { arr, ChordError, type FacetHost, obj, type PiRoamPrincipal, str } from "@earendil-works/pi-roam/v1";
 import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { admitBySessionAccess } from "@earendil-works/pi-roam/v1/worker";
 import { Foreground } from "./own.ts";
@@ -23,7 +23,14 @@ export function serveForeground(host: FacetHost<PiRoamPrincipal>): Wait {
 	let next = 0;
 	host.serve(Calls, (_params, self) => {
 		const list = self.writable(listed());
-		changed = () => list.set(listed());
+		changed = () => {
+			try {
+				list.set(listed());
+			} catch (error) {
+				// The plugin was removed or turned off: no page sees the list any more, and the command goes on without it.
+				if (!(error instanceof ChordError && error.code === "released")) throw error;
+			}
+		};
 		return { list: self.derive([list], ([calls]) => calls) };
 	});
 	host.serve(

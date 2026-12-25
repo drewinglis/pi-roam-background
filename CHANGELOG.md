@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.3.1]
+
+- A command running while the plugin is removed or turned off keeps its own result instead of failing.
+
 ## [0.3.0]
 
 - **Background tasks**: a pane beside the conversation with the session's background commands, their output and Stop.

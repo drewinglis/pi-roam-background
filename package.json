@@ -1,6 +1,6 @@
 {
 	"name": "pi-roam-background",
-	"version": "0.3.0",
+	"version": "0.3.1",
 	"private": true,
 	"license": "MIT",
 	"description": "Adds run_in_background to Pi Roam's bash tool, and wakes the agent when the command ends.",
