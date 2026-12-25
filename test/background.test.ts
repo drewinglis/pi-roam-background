@@ -31,7 +31,7 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import { CodingToolsKind } from "@earendil-works/pi-roam/v1/tools";
 import { fauxAssistantMessage, fauxText, fauxToolCall, ROOT_CONVERSATION_ID } from "@earendil-works/pi-roam/v1/worker";
-import { Foreground } from "../own.ts";
+import { type BackgroundTask, Foreground, Tasks } from "../own.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
@@ -150,6 +150,24 @@ async function move(file: string): Promise<readonly string[]> {
 		await send.moveAll({}, ctx);
 		await until(send.commands, (now) => now.length === 0, within("the command moved", ctx));
 		return commands;
+	}, context);
+}
+
+/** Runs `use` with the session's tasks, as the pane has them. */
+async function pane<T>(
+	use: (at: {
+		until(test: (tasks: readonly BackgroundTask[]) => boolean): Promise<readonly BackgroundTask[]>;
+		output(id: number): Promise<string>;
+		stop(id: number): Promise<null>;
+	}) => Promise<T>,
+): Promise<T> {
+	return h.host.root(async (ctx) => {
+		const tasks = withTicks(await ctx.get(Tasks, { session: h.session }), "send")!;
+		return use({
+			until: (test) => until(tasks.tasks, test, within("the tasks", ctx)),
+			output: (id) => tasks.output({ id }, ctx),
+			stop: (id) => tasks.stop({ id }, ctx),
+		});
 	}, context);
 }
 
@@ -372,4 +390,64 @@ it("kills an ordinary command when the person stops the run", async () => {
 	assert.notEqual((await asked).status, "done");
 	await sleep(2_500);
 	assert.equal((await readdir(folder)).includes("marker"), false);
+});
+
+it("lists a command while it runs, with its output so far, and once it ended, across a restart", async () => {
+	await pane(async (at) => assert.deepEqual(await at.until(() => true), []));
+	const command = "echo one; sleep 2; echo two; exit 7";
+	script(bash({ command, run_in_background: true }), "Started.", "Ended.");
+	await h.ask("Go.", context);
+	await pane(async (at) => {
+		const [task] = await at.until((tasks) => tasks.length === 1);
+		assert.equal(task!.command, command);
+		assert.equal(task!.end, null);
+		while ((await at.output(task!.id)) !== "one") await sleep(20);
+		const [over] = await at.until(([only]) => only!.end !== null);
+		assert.ok(over!.end!.how === "exited" && over!.end!.code === 7, JSON.stringify(over));
+		assert.ok(over!.end!.at - over!.startedAt >= 1_900);
+		assert.equal(await at.output(over!.id), "one\ntwo");
+	});
+	await report();
+	await h.restart(context);
+	await pane(async (at) => {
+		const [kept] = await at.until((tasks) => tasks.length === 1);
+		assert.equal(kept!.end?.how, "exited");
+	});
+	assert.deepEqual(h.errors, []);
+});
+
+it("stops a command from the pane: it is killed, and its agent reads of it without being woken", async () => {
+	const command = `touch ${folder}/on; sleep 2; touch ${folder}/marker`;
+	script(bash({ command, run_in_background: true }), "Started.");
+	await h.ask("Go.", context);
+	while (!(await readdir(folder)).includes("on")) await sleep(10);
+	await pane(async (at) => {
+		const [task] = await at.until((tasks) => tasks.length === 1);
+		script("Woken.");
+		await at.stop(task!.id);
+		await at.until(([only]) => only!.end?.how === "stopped");
+	});
+	await sleep(2_500);
+	assert.equal((await readdir(folder)).includes("marker"), false);
+	assert.equal(reports(), 0);
+	script("I see.");
+	await h.ask("What now?", context);
+	assert.equal(heard.filter((text) => /The user stopped background command \d+/.test(text)).length, 1);
+});
+
+it("lists moved, timed out and cut off commands as such", async () => {
+	script(
+		bash({ command: "sleep 30", timeout: 1, run_in_background: true }),
+		bash({ command: `touch ${folder}/on; sleep 30` }),
+		"Moved.",
+		"Told.",
+		"Told.",
+	);
+	const asked = h.ask("Go.", context);
+	await move("on");
+	await asked;
+	await pane((at) => at.until((tasks) => tasks[0]?.end?.how === "timeout" && tasks[1]?.end === null));
+	await h.restart(context);
+	await h.harness(context);
+	await pane((at) => at.until((tasks) => tasks[0]?.end?.how === "timeout" && tasks[1]?.end?.how === "unknown"));
 });

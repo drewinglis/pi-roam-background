@@ -1,0 +1,91 @@
+/* The Background tasks pane: a row per command, its output below it once opened. Elanor's tokens only. */
+
+.list {
+	block-size: 100%;
+	margin: 0;
+	padding: 0;
+	overflow: auto;
+	background: var(--semantic-color-background-canvas);
+	list-style: none;
+}
+
+.task {
+	padding: var(--semantic-dimension-space-padding-small) var(--semantic-dimension-space-padding-medium);
+	border-block-end: var(--semantic-dimension-border-width-small) solid var(--semantic-color-border-secondary);
+}
+
+.head {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	color: var(--semantic-color-text-secondary);
+}
+
+.toggle {
+	display: flex;
+	flex: 1 1 auto;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-inline-size: 0;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	text-align: start;
+	cursor: pointer;
+}
+
+.chevron {
+	display: flex;
+	flex: none;
+}
+
+.words {
+	display: flex;
+	flex-direction: column;
+	min-inline-size: 0;
+}
+
+.command {
+	overflow: hidden;
+	color: var(--semantic-color-text-primary);
+	font: var(--semantic-typography-code-secondary);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.toggle[aria-expanded="true"] .command {
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+}
+
+.state {
+	font: var(--semantic-typography-ui-tertiary);
+	font-variant-numeric: tabular-nums;
+}
+
+.state[data-state="bad"] {
+	color: var(--semantic-color-text-negative);
+}
+
+.output {
+	max-block-size: 24rem;
+	margin-block: var(--semantic-dimension-space-gap-small) 0;
+	overflow: auto;
+	font: var(--semantic-typography-code-secondary);
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+	-webkit-user-select: text;
+	user-select: text;
+}
+
+.note {
+	padding: var(--semantic-dimension-space-padding-small);
+	color: var(--semantic-color-text-secondary);
+}
+
+.empty {
+	display: grid;
+	block-size: 100%;
+	place-items: center;
+}

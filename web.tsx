@@ -1,4 +1,5 @@
-// The page: Move to background, beside the composer's Stop and in the command menu, while the agent waits for a command.
+// The page: the Background tasks pane, and Move to background, beside the composer's Stop and in the command menu, while
+// the agent waits for a command.
 
 import { Button } from "@earendil-works/elanor-react";
 import { defineFacet, type SessionId, Translations } from "@earendil-works/pi-roam/v1";
@@ -8,17 +9,26 @@ import {
 	type Command,
 	command,
 	ErrorLine,
+	TaskAltIcon,
 	useAction,
 	useCommand,
 	useHeld,
 	useMessages,
 } from "@earendil-works/pi-roam/v1/web";
 import { useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
-import { type ComposerButtonProps, composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
+import {
+	type ComposerButtonProps,
+	composerPart,
+	SessionParts,
+	type SideCommandsProps,
+	sidePart,
+} from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useState } from "react";
+import { TasksPane } from "./contract.web.ts";
 import { messages } from "./messages.ts";
 import { Foreground } from "./own.ts";
 import { backgroundPlugin } from "./plugin.ts";
+import { TasksPaneView } from "./tasks-pane.tsx";
 
 /** How long a command runs before the button shows: most end sooner, and it would only flicker. */
 const SHOW_AFTER_MS = 2_000;
@@ -29,11 +39,32 @@ const MoveToBackground: Command = {
 	icon: ArrowDownwardIcon,
 };
 
+const OpenTasks: Command = {
+	id: backgroundPlugin.id("open"),
+	title: messages.message("open"),
+	icon: TaskAltIcon,
+};
+
 export default defineFacet((_host, self) => {
 	command(self, MoveToBackground);
+	command(self, OpenTasks);
+	self.contribute(SessionParts, [
+		sidePart({
+			token: TasksPane,
+			title: messages.message("title"),
+			icon: TaskAltIcon,
+			component: TasksPaneView,
+			commands: TasksCommands,
+		}),
+	]);
 	composerPart(self, { slot: "controls", part: backgroundPlugin.id("move-button"), component: MoveButton });
 	self.contribute(Translations, messages.translations);
 });
+
+function TasksCommands({ open }: SideCommandsProps<undefined>) {
+	useCommand(OpenTasks, () => open());
+	return null;
+}
 
 export function MoveButton({ where: { session, conversation } }: ComposerButtonProps) {
 	if (session === undefined || conversation === undefined) return null;
