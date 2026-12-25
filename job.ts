@@ -5,6 +5,7 @@
 import type { Context } from "@earendil-works/pi-roam/v1";
 import { inputDraft } from "@earendil-works/pi-roam/v1/harness";
 import { defineTask, type ExecutionEnv, type TaskRuntime } from "@earendil-works/pi-roam/v1/worker";
+import { type Moved, moved } from "./detachable.ts";
 import { backgroundPlugin } from "./plugin.ts";
 
 /** The most output a report holds, from its end; the rest is in the log. */
@@ -16,6 +17,8 @@ export type JobInput = {
 	readonly log: string;
 	/** Seconds. */
 	readonly timeout?: number;
+	/** A command moved here while it ran: its key in `moved`. Nothing is started for it. */
+	readonly moved?: string;
 };
 
 export type JobState = { phase: "run" };
@@ -34,11 +37,13 @@ export const Job = defineTask<JobInput, JobState, null>({
 			const started = await runtime.memo<boolean>("started", context);
 			let ended: string;
 			let tail = "";
-			if (started === true) {
+			const running = task.input.moved === undefined ? undefined : moved.get(task.input.moved);
+			if (started === true || (task.input.moved !== undefined && running === undefined)) {
 				ended = "was interrupted by a restart of Pi: its result is unknown and it was not run again";
 			} else {
 				await runtime.memo("started", true, context);
-				ended = await run(task.input, runtime, context);
+				ended = running === undefined ? await run(task.input, runtime, context) : await follow(running, runtime);
+				if (task.input.moved !== undefined) moved.delete(task.input.moved);
 			}
 			try {
 				tail = await tailOf(await runtime.env(context), log, context);
@@ -67,6 +72,16 @@ export const Job = defineTask<JobInput, JobState, null>({
 		runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
 });
 
+/** Waits for a command that was moved here; it ends with this task. */
+async function follow({ ended, cancel }: Moved, runtime: JobRuntime): Promise<string> {
+	const { signal } = runtime;
+	if (signal.aborted) cancel();
+	signal.addEventListener("abort", cancel, { once: true });
+	const words = await ended;
+	signal.throwIfAborted();
+	return words;
+}
+
 /** Runs the command, its output going to its log; how it ended, in words. */
 async function run(input: JobInput, runtime: JobRuntime, context: Context): Promise<string> {
 	const { command, cwd, log, timeout } = input;
@@ -90,7 +105,12 @@ async function tailOf(env: ExecutionEnv | undefined, log: string, context: Conte
 	let text = "";
 	const result = await env.exec(
 		`tail -c ${TAIL_BYTES} ${quoted(log)}`,
-		{ inheritEnv: true, onOutput: (chunk) => (text += chunk) },
+		{
+			inheritEnv: true,
+			onOutput: (chunk) => {
+				text += chunk;
+			},
+		},
 		context,
 	);
 	if (!result.ok) throw result.error;
@@ -108,7 +128,12 @@ export async function makeLog(env: ExecutionEnv, context: Context): Promise<stri
 	const result = await env.exec(
 		// biome-ignore lint/suspicious/noTemplateCurlyInString: the shell's expansion
 		'mktemp "${TMPDIR:-/tmp}/pi-background-XXXXXX"',
-		{ inheritEnv: true, onOutput: (chunk) => (text += chunk) },
+		{
+			inheritEnv: true,
+			onOutput: (chunk) => {
+				text += chunk;
+			},
+		},
 		context,
 	);
 	if (!result.ok) throw result.error;

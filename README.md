@@ -2,7 +2,7 @@
 
 A Pi Roam plugin (`drewinglis.background`) that gives the agents' `bash` tool a `run_in_background` parameter, as in
 Claude Code. The call answers at once, you and the agent go on working in the session, and a message wakes the agent
-when the command ends.
+when the command ends. You can also move a command to the background while it runs.
 
 ## For agents
 
@@ -13,6 +13,14 @@ when the command ends.
 - `task_stop({ task_id })` stops one. No message follows.
 
 A person's Stop ends the agent's run, not its background commands.
+
+## Move a running command to the background
+
+Once the agent has waited two seconds for a `bash` command, **Move to background** shows in the message box beside Stop.
+It is in the command menu (Cmd+K) at once, where you can give it a key. The command goes on in the same process. The agent
+gets its output so far and goes on too, and is told when it ends. With several commands running, all of them move.
+
+It needs Send on the session's agent. A command a script runs (code mode) can't be moved: the script needs its result.
 
 ## Install
 
@@ -41,6 +49,9 @@ A session's harness gives a tool name to the first extension that brings it. Thi
 the coding tools', so its `bash` is the one offered. Without `run_in_background` it runs Pi Roam's own tool. A background
 command is a Durable task of the conversation, and its report is written in the commit that ends the task.
 
+Every ordinary call runs under a cancellation of its own, tied to the call's until the command is moved. A moved command's
+output then goes to a log file, and a task waits for it.
+
 ## Develop
 
 ```sh
@@ -48,9 +59,10 @@ npm install --ignore-scripts
 npm run format
 npm run check
 npm test
+npm run test:page
 ```
 
-`npm test` starts a real Pi Roam server with a scripted model.
+`npm test` starts a real Pi Roam server with a scripted model, `npm run test:page` draws the button in jsdom.
 
 On NixOS, npm's Biome binary doesn't run: set `BIOME_BINARY` to one from nixpkgs or Biome's static `musl` build.
 

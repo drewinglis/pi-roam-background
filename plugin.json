@@ -1,9 +1,9 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "drewinglis.background",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"title": "Background commands",
 	"description": "Adds run_in_background to the agents' bash tool: the command keeps running while the agent does other work, and its end wakes the agent.",
 	"icon": "terminal",
-	"requires": ["pi.harness", "pi.tools"]
+	"requires": ["pi.harness", "pi.sessions", "pi.tools", "pi.transcript"]
 }
