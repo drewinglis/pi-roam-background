@@ -32,7 +32,7 @@ wake it. The session keeps its last 50 commands, across restarts; a log the syst
 ## Install
 
 ```sh
-pi-roam plugin install /path/to/pi-roam-background
+pi-roam plugin install git:github.com/drewinglis/pi-roam-background
 ```
 
 Sessions running at that moment keep the built-in `bash`, which ignores `run_in_background` and waits for the command,
