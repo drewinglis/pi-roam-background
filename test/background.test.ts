@@ -1,0 +1,279 @@
+// End to end: a real Pi Roam server, a session's worker with this plugin and the built-in coding tools, and a scripted
+// model.
+import assert from "node:assert/strict";
+import { appendFile, cp, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, it } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import {
+	BACKGROUND_CONTEXT as context,
+	idOf,
+	ThingsList,
+	until,
+	type WorkspaceId,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
+import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
+import { Things } from "@earendil-works/pi-roam/v1/server";
+import {
+	builtInPlugin,
+	owner as machineOwner,
+	type PagePerson,
+	TEST_MODEL_PROVIDER,
+	type TestHarness,
+	type TestServer,
+	testHarness,
+	testServer,
+	within,
+} from "@earendil-works/pi-roam/v1/testing";
+import { CodingToolsKind } from "@earendil-works/pi-roam/v1/tools";
+import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
+
+const ROOT = fileURLToPath(new URL("../", import.meta.url));
+
+let t: TestServer;
+let h: TestHarness;
+let folder: string;
+let plugin: string;
+let pi: WorkspaceId;
+let owner: PagePerson;
+/** The text of every user message the model's requests held, the newest request's. */
+let heard: string[];
+/** The tools the newest request offered, each with its parameters as JSON. */
+let offered: Map<string, string>;
+
+beforeEach(async () => {
+	heard = [];
+	offered = new Map();
+	folder = await mkdtemp(join(tmpdir(), "pi-roam-background-"));
+	// A copy of the plugin alone: a server takes the Pi Roam in this repository's `node_modules` for plugins inside it.
+	plugin = join(folder, "plugin");
+	for (const file of await readdir(ROOT))
+		if (file === "plugin.json" || file.endsWith(".ts")) await cp(join(ROOT, file), join(plugin, file));
+	t = await testServer({ plugins: [plugin, TEST_MODEL_PROVIDER] }, context);
+	owner = await machineOwner(t, context);
+	pi = await t.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
+	const client = await t.client(owner, context);
+	const machine = await client.root(async (ctx) => {
+		const things = await ctx.get(ThingsList, { workspace: pi, kind: ThisDevice.name, from: "" });
+		const [row] = (await until(things.list, (list) => list.rows.length > 0, within("This device", ctx))).rows;
+		return idOf(ThisDevice, row!)!;
+	}, context);
+	h = await testHarness(
+		t,
+		{
+			plugins: [plugin, builtInPlugin("tools"), builtInPlugin("environments")],
+			location: { machine: machine as never, folder: folder as never },
+		},
+		context,
+	);
+});
+
+afterEach(async () => {
+	try {
+		await h?.close(context);
+	} finally {
+		await t?.close(context);
+		await rm(folder, { recursive: true, force: true });
+	}
+});
+
+type Step = Parameters<TestHarness["respond"]>[0][number];
+
+/** Scripts the model: each answer also records what its request held. */
+function script(...answers: (ReturnType<typeof fauxToolCall> | string)[]): void {
+	h.respond(
+		answers.map(
+			(answer): Step =>
+				(request) => {
+					const { messages } = request as unknown as {
+						messages: {
+							role: string;
+							content: string | { type: string; text?: string }[];
+							toolsAdded?: { name: string; parameters: unknown }[];
+						}[];
+					};
+					offered = new Map(
+						messages.flatMap(({ toolsAdded }) =>
+							(toolsAdded ?? []).map(({ name, parameters }) => [name, JSON.stringify(parameters)] as const),
+						),
+					);
+					heard = messages
+						.filter(({ role }) => role === "user")
+						.map(({ content }) =>
+							typeof content === "string" ? content : content.map((part) => part.text ?? "").join("\n"),
+						);
+					return typeof answer === "string"
+						? fauxAssistantMessage([fauxText(answer)])
+						: fauxAssistantMessage([answer], { stopReason: "toolUse" });
+				},
+		),
+	);
+}
+
+const bash = (args: { command: string; timeout?: number; run_in_background?: boolean }) => fauxToolCall("bash", args);
+
+/** Waits until the model was sent the report of a background command. */
+async function report(): Promise<string> {
+	const end = Date.now() + 20_000;
+	for (;;) {
+		const found = heard.filter((text) => text.includes("Background command"));
+		if (found.length > 0) return found.at(-1)!;
+		assert.ok(Date.now() < end, `no report; heard ${JSON.stringify(heard)}, errors ${JSON.stringify(h.errors)}`);
+		await sleep(25);
+	}
+}
+
+/** Waits until `file` holds exactly `text`. */
+async function holds(file: string, text: string): Promise<void> {
+	const end = Date.now() + 1_500;
+	while ((await readFile(file, "utf8")) !== text) {
+		assert.ok(Date.now() < end, `${file} holds ${await readFile(file, "utf8")}`);
+		await sleep(10);
+	}
+}
+
+const reports = () => heard.filter((text) => text.includes("Background command")).length;
+
+it("answers at once, and wakes the idle agent when the command ends", async () => {
+	script(
+		bash({ command: "echo first; sleep 2; echo last; exit 3", run_in_background: true }),
+		"Started.",
+		"I saw it end.",
+	);
+	const before = Date.now();
+	assert.equal((await h.ask("Go.", context)).status, "done");
+	assert.ok(Date.now() - before < 1_800, "the run waited for the command");
+	const [result] = h.results();
+	assert.equal(result!.isError, false, result!.text);
+	assert.match(result!.text, /Running in the background as task \d+/);
+	const log = /Output: (\S+)/.exec(result!.text)![1]!;
+	await holds(log, "first\n");
+	assert.equal(reports(), 0);
+
+	const text = await report();
+	assert.match(text, /ended with exit code 3/);
+	assert.match(text, /first\nlast/);
+	assert.ok(text.includes(log));
+	assert.match(offered.get("bash") ?? "", /run_in_background/);
+	assert.ok(offered.has("task_stop"));
+	assert.deepEqual(h.errors, []);
+});
+
+it("runs an ordinary command as the built-in bash does", async () => {
+	script(bash({ command: "pwd; exit 4" }), "Done.");
+	await h.ask("Go.", context);
+	const [result] = h.results();
+	assert.equal(result!.isError, true);
+	assert.match(result!.text, new RegExp(folder));
+	assert.match(result!.text, /exited with code 4/);
+	await sleep(300);
+	assert.equal(reports(), 0);
+});
+
+it("lets the agent work while the command runs", async () => {
+	script(
+		bash({ command: "sleep 3; echo slow", run_in_background: true }),
+		bash({ command: "echo quick" }),
+		"Both going.",
+		"All done.",
+	);
+	await h.ask("Go.", context);
+	assert.match(h.results()[1]!.text, /quick/);
+	assert.equal(reports(), 0);
+	assert.match(await report(), /exit code 0[\s\S]*slow/);
+});
+
+it("stops a command at its timeout and says so", async () => {
+	script(bash({ command: "echo on; sleep 30", timeout: 1, run_in_background: true }), "Started.", "Late.");
+	await h.ask("Go.", context);
+	assert.match(await report(), /timeout of 1 seconds[\s\S]*on/);
+});
+
+it("stops a command by its id, killing it, with no report", async () => {
+	const marker = join(folder, "marker");
+	script(bash({ command: `sleep 2; touch ${marker}`, run_in_background: true }), "Started.");
+	await h.ask("Go.", context);
+	const id = Number(/task (\d+)/.exec(h.results()[0]!.text)![1]);
+	script(fauxToolCall("task_stop", { task_id: id }), "Stopped.", "Unexpected.");
+	await h.ask("Stop it.", context);
+	assert.match(h.results().at(-1)!.text, /Stopped background command/);
+	await sleep(2_500);
+	assert.equal((await readdir(folder)).includes("marker"), false);
+	assert.equal(reports(), 0);
+});
+
+it("refuses to stop what is no background command", async () => {
+	script(fauxToolCall("task_stop", { task_id: 1 }), "Oh.");
+	await h.ask("Go.", context);
+	assert.equal(h.results()[0]!.isError, true);
+	assert.match(h.results()[0]!.text, /no background command 1/);
+});
+
+it("reports a command a restart cut off as unknown, and never runs it again", async () => {
+	const runs = join(folder, "runs");
+	script(
+		bash({ command: `echo run >> ${runs}; sleep 5; echo finished`, run_in_background: true }),
+		"Started.",
+		"Cut.",
+	);
+	await h.ask("Go.", context);
+	while (!(await readdir(folder)).includes("runs")) await sleep(25);
+	await h.restart(context);
+	await h.harness(context);
+	assert.match(await report(), /interrupted by a restart of Pi: its result is unknown/);
+	await sleep(500);
+	assert.equal(await readFile(runs, "utf8"), "run\n");
+	assert.equal(reports(), 1);
+});
+
+it("keeps its bash through an apply, and says what became of a command running then", async () => {
+	const runs = join(folder, "runs");
+	script(
+		bash({ command: `echo run >> ${runs}; sleep 3; echo finished`, run_in_background: true }),
+		"Started.",
+		"Ended.",
+	);
+	await h.ask("Go.", context);
+	while (!(await readdir(folder)).includes("runs")) await sleep(25);
+	await appendFile(join(plugin, "worker.ts"), "\n// An edit.\n");
+	await t.apply(context);
+	await h.reload(context);
+	const text = await report();
+	assert.match(text, /exit code 0[\s\S]*finished|its result is unknown/);
+	assert.equal(await readFile(runs, "utf8"), "run\n");
+	assert.equal(reports(), 1);
+	script(bash({ command: "echo again", run_in_background: true }), "Started.", "Ended.");
+	await h.ask("Again.", context);
+	assert.match(h.results().at(-1)!.text, /Running in the background/);
+});
+
+it("refuses while the coding tools switch bash off", async () => {
+	const client = await t.client(owner, context);
+	await client.root(async (ctx) => {
+		const things = await ctx.get(ThingsList, { workspace: pi, kind: CodingToolsKind.name, from: "" });
+		const [row] = (await until(things.list, (list) => list.rows.length > 0, within("the coding tools", ctx))).rows;
+		const thing = await ctx.get(CodingToolsKind.contract, { workspace: pi, thing: idOf(CodingToolsKind, row!)! });
+		await withTicks(thing, "edit")!.switchTool({ tool: "bash", on: false }, ctx);
+	}, context);
+	await sleep(500);
+	const ran = join(folder, "ran");
+	script(bash({ command: `touch ${ran}` }), bash({ command: `touch ${ran}`, run_in_background: true }), "Refused.");
+	await h.ask("Go.", context);
+	assert.deepEqual(
+		h.results().map(({ isError }) => isError),
+		[true, true],
+	);
+	assert.match(h.results()[0]!.text, /switched off/);
+	assert.equal((await readdir(folder)).includes("ran"), false);
+});
+
+it("starts one from a script too", async () => {
+	const code = 'return await tools.bash({ command: "echo scripted", run_in_background: true });';
+	script(fauxToolCall("codemode", { code }), "Started.", "Ended.");
+	await h.ask("Go.", context);
+	assert.match(h.results()[0]!.text, /Running in the background/);
+	assert.match(await report(), /exit code 0[\s\S]*scripted/);
+});
