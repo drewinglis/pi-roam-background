@@ -22,6 +22,13 @@ gets its output so far and goes on too, and is told when it ends. With several c
 
 It needs Send on the session's agent. A command a script runs (code mode) can't be moved: the script needs its result.
 
+## The Background tasks pane
+
+**Background tasks** is in a session's "+" menu, beside Files and Terminals, and in the command menu. It lists the
+session's background commands, its subagents' too, the newest first, with how each stands. A press opens the end of its
+output (64 KB), read again every two seconds while it runs. **Stop** kills it and leaves its agent a note, which doesn't
+wake it. The session keeps its last 50 commands, across restarts; a log the system has cleaned can't be shown.
+
 ## Install
 
 ```sh

@@ -7,10 +7,17 @@ import type { ExecutionEnv, ToolExecutionApi, ToolRegistration } from "@earendil
 
 type Result = Awaited<ReturnType<ToolRegistration["execute"]>>;
 
+/** How a command came to its end. */
+export type Finish =
+	| { readonly how: "exited"; readonly code: number }
+	| { readonly how: "timeout"; readonly seconds: number }
+	| { readonly how: "failed"; readonly why: string }
+	| { readonly how: "unknown" };
+
 /** A moved command, as its job waits for it. */
 export type Moved = {
-	/** How it ended, in words, once its log is whole. */
-	readonly ended: Promise<string>;
+	/** How it ended, once its log is whole. */
+	readonly finish: Promise<Finish>;
 	readonly cancel: () => void;
 };
 
@@ -77,23 +84,22 @@ export function detachable(
 			if (kept.truncated) to.append("[earlier output left out]\n");
 			to.append(kept.text);
 			log = to;
-			const ended = run.then(endOf, (error: unknown) =>
-				error instanceof Error && /^Command timed out/.test(error.message)
-					? `was stopped after its timeout of ${args.timeout} seconds`
-					: `failed: ${error instanceof Error ? error.message : String(error)}`,
-			);
-			const logged = ended.then(async (words) => {
-				await to.written();
-				return words;
+			const finish = run.then(exitOf, (error: unknown): Finish => {
+				const why = error instanceof Error ? error.message : String(error);
+				return /^Command timed out/.test(why) ? { how: "timeout", seconds: args.timeout! } : { how: "failed", why };
 			});
-			return { ended: logged, cancel: own.cancel };
+			const logged = finish.then(async (how) => {
+				await to.written();
+				return how;
+			});
+			return { finish: logged, cancel: own.cancel };
 		},
 	};
 }
 
-function endOf(result: Result): string {
+function exitOf(result: Result): Finish {
 	const value = "structuredOutput" in result ? result.structuredOutput : undefined;
-	return `ended with exit code ${(value as { readonly exitCode: number }).exitCode}`;
+	return { how: "exited", code: (value as { readonly exitCode: number }).exitCode };
 }
 
 /** A log written in order, what comes during a write going with the next. */

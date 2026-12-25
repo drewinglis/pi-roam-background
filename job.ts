@@ -4,9 +4,12 @@
 
 import type { Context } from "@earendil-works/pi-roam/v1";
 import { inputDraft } from "@earendil-works/pi-roam/v1/harness";
-import { defineTask, type ExecutionEnv, type TaskRuntime } from "@earendil-works/pi-roam/v1/worker";
-import { type Moved, moved } from "./detachable.ts";
+import { defineTask, type TaskRuntime } from "@earendil-works/pi-roam/v1/worker";
+import { type Finish, type Moved, moved } from "./detachable.ts";
+import { quoted, tailOf } from "./log.ts";
+import { type End, epochMs } from "./own.ts";
 import { backgroundPlugin } from "./plugin.ts";
+import { ended } from "./tasks.ts";
 
 /** The most output a report holds, from its end; the rest is in the log. */
 const TAIL_BYTES = 4_000;
@@ -34,31 +37,25 @@ export const Job = defineTask<JobInput, JobState, null>({
 	phases: {
 		run: async (task, runtime, context) => {
 			const { command, log } = task.input;
-			const started = await runtime.memo<boolean>("started", context);
-			let ended: string;
-			let tail = "";
-			const running = task.input.moved === undefined ? undefined : moved.get(task.input.moved);
-			if (started === true || (task.input.moved !== undefined && running === undefined)) {
-				ended = "was interrupted by a restart of Pi: its result is unknown and it was not run again";
-			} else {
-				await runtime.memo("started", true, context);
-				ended = running === undefined ? await run(task.input, runtime, context) : await follow(running, runtime);
-				if (task.input.moved !== undefined) moved.delete(task.input.moved);
-			}
+			const finish = await finished(task.input, runtime, context);
+			const end = endOf(finish, runtime.now());
+			let tail: string;
 			try {
-				tail = await tailOf(await runtime.env(context), log, context);
+				const env = await runtime.env(context);
+				tail = env === undefined ? "" : await tailOf(env, log, context, TAIL_BYTES);
 			} catch (error) {
 				runtime.signal.throwIfAborted();
 				tail = `(the log can't be read: ${error instanceof Error ? error.message : String(error)})`;
 			}
 			const text = [
-				`Background command ${runtime.taskId} ${ended}.`,
+				`Background command ${runtime.taskId} ${wordsOf(finish)}.`,
 				`Command: ${command}`,
 				`Log: ${log}`,
 				tail === "" ? "It printed nothing." : `End of its output:\n${tail}`,
 			].join("\n");
 			const conversation = (await runtime.conversation(runtime.conversationId, context))!;
 			return runtime.commit(async (tx) => {
+				await ended(tx, runtime.taskId, end);
 				await conversation.admit(tx, {
 					...inputDraft({ kind: "plugin", plugin: backgroundPlugin.name, name: "Background command" }, text, []),
 					whenBusy: "steer",
@@ -67,76 +64,67 @@ export const Job = defineTask<JobInput, JobState, null>({
 			}, context);
 		},
 	},
-	// Only `task_stop` aborts a job, and it answers the agent itself.
+	// `task_stop` or the pane stopped it: they tell the agent themselves.
 	abort: (_task, runtime, context) =>
-		runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
+		runtime.commit(async (tx) => {
+			await ended(tx, runtime.taskId, { how: "stopped", at: epochMs(runtime.now()) });
+			return { status: "terminal", outcome: { status: "aborted" } };
+		}, context),
 });
 
+/** Runs the command, or waits for the moved one; rejects only when this task is stopped or its worker closes. */
+async function finished(input: JobInput, runtime: JobRuntime, context: Context): Promise<Finish> {
+	const running = input.moved === undefined ? undefined : moved.get(input.moved);
+	if ((await runtime.memo<boolean>("started", context)) === true || (input.moved !== undefined && !running))
+		return { how: "unknown" };
+	await runtime.memo("started", true, context);
+	if (running === undefined) return run(input, runtime, context);
+	moved.delete(input.moved!);
+	return follow(running, runtime);
+}
+
 /** Waits for a command that was moved here; it ends with this task. */
-async function follow({ ended, cancel }: Moved, runtime: JobRuntime): Promise<string> {
+async function follow({ finish, cancel }: Moved, runtime: JobRuntime): Promise<Finish> {
 	const { signal } = runtime;
 	if (signal.aborted) cancel();
 	signal.addEventListener("abort", cancel, { once: true });
-	const words = await ended;
+	const how = await finish;
 	signal.throwIfAborted();
-	return words;
+	return how;
 }
 
-/** Runs the command, its output going to its log; how it ended, in words. */
-async function run(input: JobInput, runtime: JobRuntime, context: Context): Promise<string> {
+/** Runs the command, its output going to its log. */
+async function run(input: JobInput, runtime: JobRuntime, context: Context): Promise<Finish> {
 	const { command, cwd, log, timeout } = input;
 	const env = await runtime.env(context);
-	if (env === undefined) return "did not start: the session works in no folder";
+	if (env === undefined) return { how: "failed", why: "the session works in no folder" };
 	const result = await env.exec(
 		`exec >${quoted(log)} 2>&1\n${command}`,
 		{ cwd, inheritEnv: true, ...(timeout === undefined ? {} : { timeout }) },
 		context,
 	);
-	if (result.ok) return `ended with exit code ${result.value.exitCode}`;
+	if (result.ok) return { how: "exited", code: result.value.exitCode };
 	// Stopped, or this worker is closing: the abort handler or the next worker says so.
 	runtime.signal.throwIfAborted();
 	context.abortSignal?.throwIfAborted();
-	if (result.error.code === "timeout") return `was stopped after its timeout of ${timeout} seconds`;
-	return `failed: ${result.error.message}`;
+	if (result.error.code === "timeout") return { how: "timeout", seconds: timeout! };
+	return { how: "failed", why: result.error.message };
 }
 
-async function tailOf(env: ExecutionEnv | undefined, log: string, context: Context): Promise<string> {
-	if (env === undefined) return "";
-	let text = "";
-	const result = await env.exec(
-		`tail -c ${TAIL_BYTES} ${quoted(log)}`,
-		{
-			inheritEnv: true,
-			onOutput: (chunk) => {
-				text += chunk;
-			},
-		},
-		context,
-	);
-	if (!result.ok) throw result.error;
-	if (result.value.exitCode !== 0) throw new Error(text.trim());
-	return text.trimEnd();
+function endOf(finish: Finish, now: number): End {
+	const at = epochMs(now);
+	return finish.how === "exited" ? { how: "exited", at, code: finish.code } : { how: finish.how, at };
 }
 
-function quoted(path: string): string {
-	return `'${path.replaceAll("'", "'\\''")}'`;
-}
-
-/** Makes an empty log on the machine the command will run on. */
-export async function makeLog(env: ExecutionEnv, context: Context): Promise<string> {
-	let text = "";
-	const result = await env.exec(
-		// biome-ignore lint/suspicious/noTemplateCurlyInString: the shell's expansion
-		'mktemp "${TMPDIR:-/tmp}/pi-background-XXXXXX"',
-		{
-			inheritEnv: true,
-			onOutput: (chunk) => {
-				text += chunk;
-			},
-		},
-		context,
-	);
-	if (!result.ok) throw result.error;
-	if (result.value.exitCode !== 0) throw new Error(`no log for the command: ${text.trim()}`);
-	return text.trim();
+function wordsOf(finish: Finish): string {
+	switch (finish.how) {
+		case "exited":
+			return `ended with exit code ${finish.code}`;
+		case "timeout":
+			return `was stopped after its timeout of ${finish.seconds} seconds`;
+		case "failed":
+			return `failed: ${finish.why}`;
+		case "unknown":
+			return "was interrupted by a restart of Pi: its result is unknown and it was not run again";
+	}
 }

@@ -36,29 +36,45 @@ import {
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import { detachable, moved } from "./detachable.ts";
 import { serveForeground } from "./foreground.ts";
-import { Job, type JobInput, makeLog } from "./job.ts";
+import { Job, type JobInput } from "./job.ts";
+import { makeLog } from "./log.ts";
+import { epochMs } from "./own.ts";
 import { backgroundPlugin } from "./plugin.ts";
+import { serveTasks, started } from "./tasks.ts";
 
 // Cast: the coding tools are typed as one union, whose arguments no single call satisfies.
 const builtIn = createCodingTools().tools!.find((tool) => tool.name === "bash") as unknown as ToolRegistration;
 
-function start(input: JobInput, api: ToolExecutionApi, context: Context): Promise<TaskId> {
-	return api.commit(
-		(tx) =>
-			tx.createTask(Job, input, {
-				ownership: { kind: "conversation" },
-				conversationId: api.conversationId,
-				background: true,
-			}),
-		context,
-	);
-}
-
 export default defineFacet((host) => {
 	const wait = serveForeground(host);
+	serveTasks(host);
 	contribute(host, backgroundPlugin.id("tools"), (self) => {
 		const held = self.registry(HeldThings);
 		const harness = self.registry(SessionHarness);
+
+		/** Starts `input`'s job, in the session's list from the same commit on. */
+		const start = async (input: JobInput, api: ToolExecutionApi, context: Context): Promise<TaskId> => {
+			const conversation = conversationKey(api.conversationId);
+			const machine = (await harness.value!.location(conversation, context))?.machine ?? null;
+			const { command, cwd, log } = input;
+			return api.commit(async (tx) => {
+				const id = await tx.createTask(Job, input, {
+					ownership: { kind: "conversation" },
+					conversationId: api.conversationId,
+					background: true,
+				});
+				await started(tx, {
+					id: Number(id),
+					conversation,
+					command,
+					machine,
+					cwd,
+					log,
+					startedAt: epochMs(api.now()),
+				});
+				return id;
+			}, context);
+		};
 
 		/** Refuses a call where the coding tools in effect don't give the agents `bash`. */
 		const checkGiven = () => {

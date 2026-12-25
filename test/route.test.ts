@@ -33,7 +33,7 @@ it("moves a command a person sees running", async () => {
 	const folder = await mkdtemp(join(tmpdir(), "pi-roam-background-"));
 	const plugin = join(folder, "plugin");
 	for (const file of await readdir(ROOT))
-		if (file === "plugin.json" || /\.tsx?$/.test(file)) await cp(join(ROOT, file), join(plugin, file));
+		if (file === "plugin.json" || /\.(tsx?|css)$/.test(file)) await cp(join(ROOT, file), join(plugin, file));
 	const t = await testServer({ plugins: [plugin, TEST_MODEL_PROVIDER] }, context);
 	try {
 		const owner = await machineOwner(t, context);
