@@ -9,9 +9,11 @@ import {
 	ExpandLessIcon,
 	ExpandMoreIcon,
 	NotAvailable,
+	type RouteShape,
 	useAction,
 	useHeld,
 	useMessages,
+	type ViewRoute,
 } from "@earendil-works/pi-roam/v1/web";
 import type { SidePartProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
@@ -26,15 +28,28 @@ const READ = ["tasks"] as const;
 type Reader = Access<typeof Tasks, "read">;
 type Sender = Access<typeof Tasks, "send">;
 
-export function TasksPaneView({ session }: SidePartProps<undefined>) {
-	// Keyed by the session: nothing opened in one stays open in another.
-	return <TaskList key={session} session={session} />;
+/** The open task's id, as the pane's address has it. */
+export const taskRoute: RouteShape<number | undefined> = {
+	parse: ([id, ...rest]) => {
+		if (id === undefined) return { value: undefined, inner: [] };
+		return rest.length === 0 && /^\d+$/.test(id) ? { value: Number(id), inner: [] } : undefined;
+	},
+	format: (id) => (id === undefined ? [] : [String(id)]),
+};
+
+export function TasksPaneView({ session, route }: SidePartProps<number | undefined>) {
+	return <TaskList key={session} route={route} session={session} />;
 }
 
-function TaskList({ session }: { readonly session: SessionId }) {
+function TaskList({
+	session,
+	route: { value: opened, replace },
+}: {
+	readonly session: SessionId;
+	readonly route: ViewRoute<number | undefined>;
+}) {
 	const { t } = useMessages(messages);
 	const hold = useHeld(Tasks, { session }, READ);
-	const [opened, setOpened] = useState<number>();
 	if (hold.kind === "loading") return <Text className={styles.note}>{t("loading")}</Text>;
 	if (hold.kind === "unavailable") return <NotAvailable />;
 	if (hold.kind === "failed") return <ErrorLine text={hold.error} />;
@@ -58,7 +73,7 @@ function TaskList({ session }: { readonly session: SessionId }) {
 			{tasks.toReversed().map((task) => (
 				<TaskRow
 					key={task.id}
-					onToggle={() => setOpened(opened === task.id ? undefined : task.id)}
+					onToggle={() => replace(opened === task.id ? undefined : task.id)}
 					open={opened === task.id}
 					read={read}
 					send={send}
@@ -126,7 +141,7 @@ function TaskRow({
 }
 
 /** How long a command ran, or has run so far. */
-function Lasted({ task: { startedAt, end } }: { readonly task: BackgroundTask }) {
+export function Lasted({ task: { startedAt, end } }: { readonly task: BackgroundTask }) {
 	const { t } = useMessages(messages);
 	const [now, setNow] = useState(Date.now);
 	const running = end === null;
