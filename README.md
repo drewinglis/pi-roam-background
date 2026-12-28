@@ -29,6 +29,15 @@ session's background commands, its subagents' too, the newest first, with how ea
 output (64 KB), read again every two seconds while it runs. **Stop** kills it and leaves its agent a note, which doesn't
 wake it. The session keeps its last 50 commands, across restarts; a log the system has cleaned can't be shown.
 
+## The widget tray
+
+With [pi-roam-widgets](https://github.com/drewinglis/pi-roam-widgets) installed too, a card beside the chat lists the
+session's commands that run in the background now, its subagents' too, the newest first, each with how long it has run.
+It goes once none runs.
+
+Without the tray, everything else works. Pi Roam then notes once per page load that nothing serves
+`drewinglis.widgets.widgets`, which is harmless.
+
 ## Install
 
 ```sh

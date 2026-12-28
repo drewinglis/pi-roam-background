@@ -6,6 +6,7 @@ import { AgentKind } from "@earendil-works/pi-roam/v1/sessions";
 import { ids, ROOT_CONVERSATION } from "@earendil-works/pi-roam/v1/testing";
 import { type PageStandIns, pageStandIns, standIn, standInValue } from "@earendil-works/pi-roam/v1/testing/page";
 import { waitFor } from "@testing-library/dom";
+import { Widgets } from "pi-roam-widgets/contract.web";
 import { Foreground } from "../own.ts";
 import web, { MoveButton } from "../web.tsx";
 
@@ -90,7 +91,10 @@ it("moves the command, and is gone once there is none", async () => {
 	await page.user.click(await page.screen.findByRole("button", { name: "Move to background" }, { timeout: 4_000 }));
 	await waitFor(() => assert.ok(button() === null));
 	assert.equal(moves, 1);
-	assert.deepEqual(page.errors, []);
+	// Without the widget tray, only a note that nothing takes the widget.
+	assert.deepEqual(page.errors, [
+		{ kind: "registry_undeclared", registry: Widgets.name, plugins: ["drewinglis.background"] },
+	]);
 });
 
 it("lets go of the worker once the agent is idle", async () => {

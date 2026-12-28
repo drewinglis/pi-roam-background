@@ -1,10 +1,11 @@
 // The Background tasks pane on page stand-ins.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, it } from "node:test";
-import { allow, constant, BACKGROUND_CONTEXT as context, sessionOf } from "@earendil-works/pi-roam/v1";
+import { allow, constant, BACKGROUND_CONTEXT as context, defineFacet, sessionOf } from "@earendil-works/pi-roam/v1";
 import { ids, ROOT_CONVERSATION } from "@earendil-works/pi-roam/v1/testing";
 import { type PageStandIns, pageStandIns, standInValue } from "@earendil-works/pi-roam/v1/testing/page";
 import { waitFor } from "@testing-library/dom";
+import { Widgets } from "pi-roam-widgets/contract.web";
 import { type BackgroundTask, epochMs, Tasks } from "../own.ts";
 import { TasksPaneView } from "../tasks-pane.tsx";
 import web from "../web.tsx";
@@ -57,7 +58,10 @@ beforeEach(async () => {
 				},
 			],
 			builtIns: ["things", "sessions", "transcript", "mentions", "preferences"],
-			facets: [{ name: "drewinglis.background", facet: web }],
+			facets: [
+				{ name: "drewinglis.background", facet: web },
+				{ name: "drewinglis.widgets", facet: defineFacet((host) => host.serve(Widgets, { compose: () => [] })) },
+			],
 			address: `/w/${workspace}`,
 		},
 		context,

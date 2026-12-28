@@ -126,7 +126,7 @@ function TaskRow({
 }
 
 /** How long a command ran, or has run so far. */
-function Lasted({ task: { startedAt, end } }: { readonly task: BackgroundTask }) {
+export function Lasted({ task: { startedAt, end } }: { readonly task: BackgroundTask }) {
 	const { t } = useMessages(messages);
 	const [now, setNow] = useState(Date.now);
 	const running = end === null;

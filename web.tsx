@@ -1,5 +1,5 @@
-// The page: the Background tasks pane, and Move to background, beside the composer's Stop and in the command menu, while
-// the agent waits for a command.
+// The page: the Background tasks pane, the running ones in the widget tray, and Move to background, beside the composer's
+// Stop and in the command menu, while the agent waits for a command.
 
 import { Button } from "@earendil-works/elanor-react";
 import { defineFacet, type SessionId, Translations } from "@earendil-works/pi-roam/v1";
@@ -23,12 +23,14 @@ import {
 	type SideCommandsProps,
 	sidePart,
 } from "@earendil-works/pi-roam/v1/web/transcript";
+import { Widgets } from "pi-roam-widgets/contract.web";
 import { useEffect, useState } from "react";
 import { TasksPane } from "./contract.web.ts";
 import { messages } from "./messages.ts";
 import { Foreground } from "./own.ts";
 import { backgroundPlugin } from "./plugin.ts";
 import { TasksPaneView } from "./tasks-pane.tsx";
+import { RunningWidget } from "./widget.tsx";
 
 /** How long a command runs before the button shows: most end sooner, and it would only flicker. */
 const SHOW_AFTER_MS = 2_000;
@@ -56,6 +58,15 @@ export default defineFacet((_host, self) => {
 			component: TasksPaneView,
 			commands: TasksCommands,
 		}),
+	]);
+	self.contribute(Widgets, [
+		{
+			part: backgroundPlugin.id("running"),
+			title: messages.message("title"),
+			icon: TaskAltIcon,
+			order: 20,
+			component: RunningWidget,
+		},
 	]);
 	composerPart(self, { slot: "controls", part: backgroundPlugin.id("move-button"), component: MoveButton });
 	self.contribute(Translations, messages.translations);

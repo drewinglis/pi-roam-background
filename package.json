@@ -1,6 +1,6 @@
 {
 	"name": "pi-roam-background",
-	"version": "0.3.1",
+	"version": "0.4.0",
 	"private": true,
 	"license": "MIT",
 	"description": "Adds run_in_background to Pi Roam's bash tool, and wakes the agent when the command ends.",
@@ -22,6 +22,9 @@
 		"@testing-library/dom": "10.4.2",
 		"@testing-library/user-event": "14.6.14",
 		"jsdom": "31.0.1"
+	},
+	"dependencies": {
+		"pi-roam-widgets": "https://codeload.github.com/drewinglis/pi-roam-widgets/tar.gz/6d2b7269010b800cc10eb10bcec1dea25ed91770"
 	},
 	"scripts": {
 		"format": "biome check --write .",

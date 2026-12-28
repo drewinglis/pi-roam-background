@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.4.0]
+
+- The commands running in the background show in the widget tray, with `pi-roam-widgets` installed.
+
 ## [0.3.1]
 
 - A command running while the plugin is removed or turned off keeps its own result instead of failing.
