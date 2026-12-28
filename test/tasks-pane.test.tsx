@@ -24,7 +24,6 @@ const task = (id: number, command: string, end: BackgroundTask["end"]): Backgrou
 	startedAt: epochMs(Date.now() - 65_000),
 	end,
 });
-const at = epochMs(Date.now());
 
 let page: PageStandIns;
 let tasks: ReturnType<typeof standInValue<BackgroundTask[]>>;
@@ -87,6 +86,7 @@ const render = (at?: number) => page.render(<Pane at={at} />);
 it("says so without tasks, then lists them, the newest first, each with how it stands", async () => {
 	render();
 	await page.screen.findByText("No background tasks");
+	const at = epochMs(Date.now());
 	tasks.set([
 		task(1, "make test", { how: "exited", at, code: 2 }),
 		task(2, "make lint", { how: "exited", at, code: 0 }),
