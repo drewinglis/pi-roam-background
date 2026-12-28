@@ -29,7 +29,7 @@ import { TasksPane } from "./contract.web.ts";
 import { messages } from "./messages.ts";
 import { Foreground } from "./own.ts";
 import { backgroundPlugin } from "./plugin.ts";
-import { TasksPaneView } from "./tasks-pane.tsx";
+import { TasksPaneView, taskRoute } from "./tasks-pane.tsx";
 import { RunningWidget } from "./widget.tsx";
 
 /** How long a command runs before the button shows: most end sooner, and it would only flicker. */
@@ -56,6 +56,7 @@ export default defineFacet((_host, self) => {
 			title: messages.message("title"),
 			icon: TaskAltIcon,
 			component: TasksPaneView,
+			route: taskRoute,
 			commands: TasksCommands,
 		}),
 	]);
@@ -72,7 +73,7 @@ export default defineFacet((_host, self) => {
 	self.contribute(Translations, messages.translations);
 });
 
-function TasksCommands({ open }: SideCommandsProps<undefined>) {
+function TasksCommands({ open }: SideCommandsProps<number | undefined>) {
 	useCommand(OpenTasks, () => open());
 	return null;
 }

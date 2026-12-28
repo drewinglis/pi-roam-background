@@ -12,8 +12,10 @@ import {
 import { ids, ROOT_CONVERSATION } from "@earendil-works/pi-roam/v1/testing";
 import { pageStandIns, standInValue } from "@earendil-works/pi-roam/v1/testing/page";
 import { useRegistry } from "@earendil-works/pi-roam/v1/web";
+import { type SessionSide, SessionSideProvider } from "@earendil-works/pi-roam/v1/web/transcript";
 import { waitFor } from "@testing-library/dom";
 import { type Widget, Widgets } from "pi-roam-widgets/contract.web";
+import { TasksPane } from "../contract.web.ts";
 import { type BackgroundTask, epochMs, Tasks } from "../own.ts";
 import web from "../web.tsx";
 
@@ -38,7 +40,7 @@ function Tray() {
 	return widgets.map(({ part, component: Content }) => <Content key={part} session={session} />);
 }
 
-it("lists the running commands alone, the newest first, and nothing once none runs", async () => {
+it("lists the running commands alone, the newest first, each opening in the pane, and nothing once none runs", async () => {
 	const tasks = standInValue<BackgroundTask[]>([task(1, "make lint", done)]);
 	const page = await pageStandIns(
 		{
@@ -75,13 +77,21 @@ it("lists the running commands alone, the newest first, and nothing once none ru
 		context,
 	);
 	try {
-		page.render(<Tray />);
+		const opened: unknown[][] = [];
+		const side: SessionSide = { area: "area", open: (...args: unknown[]) => void opened.push(args) };
+		page.render(
+			<SessionSideProvider value={side}>
+				<Tray />
+			</SessionSideProvider>,
+		);
 		tasks.set([task(1, "make lint", done), task(2, "make watch", null), task(3, "make serve", null)]);
 		await page.screen.findByText("make serve");
 		const rows = page.screen.getAllByRole("listitem").map((row) => row.textContent);
 		assert.equal(rows.length, 2);
 		assert.match(rows[0]!, /^make serve1m 0\ds$/);
 		assert.match(rows[1]!, /^make watch1m 0\ds$/);
+		await page.user.click(page.screen.getByRole("button", { name: /make watch/ }));
+		assert.deepEqual(opened, [[TasksPane, 2]]);
 		tasks.set([task(1, "make lint", done), task(2, "make watch", done), task(3, "make serve", done)]);
 		await waitFor(() => assert.ok(page.screen.queryByRole("list") === null));
 		assert.deepEqual(page.errors, []);

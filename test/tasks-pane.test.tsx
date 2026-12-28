@@ -6,8 +6,9 @@ import { ids, ROOT_CONVERSATION } from "@earendil-works/pi-roam/v1/testing";
 import { type PageStandIns, pageStandIns, standInValue } from "@earendil-works/pi-roam/v1/testing/page";
 import { waitFor } from "@testing-library/dom";
 import { Widgets } from "pi-roam-widgets/contract.web";
+import { useState } from "react";
 import { type BackgroundTask, epochMs, Tasks } from "../own.ts";
-import { TasksPaneView } from "../tasks-pane.tsx";
+import { TasksPaneView, taskRoute } from "../tasks-pane.tsx";
 import web from "../web.tsx";
 
 const workspace = ids.workspace("s1");
@@ -69,8 +70,19 @@ beforeEach(async () => {
 });
 afterEach(() => page.close(context));
 
-const render = () =>
-	page.render(<TasksPaneView conversation={ROOT_CONVERSATION} route={undefined as never} session={session} />);
+/** The pane as its host draws it, its address starting at task `at`. */
+function Pane({ at }: { readonly at: number | undefined }) {
+	const [value, set] = useState(at);
+	return (
+		<TasksPaneView
+			conversation={ROOT_CONVERSATION}
+			route={{ value, inner: [], go: set, replace: set }}
+			session={session}
+		/>
+	);
+}
+
+const render = (at?: number) => page.render(<Pane at={at} />);
 
 it("says so without tasks, then lists them, the newest first, each with how it stands", async () => {
 	render();
@@ -97,6 +109,20 @@ it("opens a running task's output and follows it", async () => {
 	await page.screen.findByText("line 2", {}, { timeout: 4_000 });
 	await page.user.click(page.screen.getByRole("button", { name: /make watch/ }));
 	await waitFor(() => assert.ok(page.screen.queryByText("line 2") === null));
+});
+
+it("starts at the task its address names", async () => {
+	tasks.set([task(2, "make serve", null), task(3, "make watch", null)]);
+	render(2);
+	await page.screen.findByText("line 1");
+	const open = (name: RegExp) => page.screen.getByRole("button", { name }).getAttribute("aria-expanded");
+	assert.deepEqual([open(/make serve/), open(/make watch/)], ["true", "false"]);
+});
+
+it("reads back the addresses it writes, and refuses others", () => {
+	for (const value of [undefined, 12])
+		assert.deepEqual(taskRoute.parse(taskRoute.format(value)), { value, inner: [] });
+	for (const bad of [["x"], ["-1"], ["1", "2"]]) assert.equal(taskRoute.parse(bad), undefined);
 });
 
 it("stops a task", async () => {
